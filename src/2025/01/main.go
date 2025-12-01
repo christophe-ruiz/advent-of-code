@@ -6,48 +6,47 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"cruiz.fr/aoc/common"
 )
 
-func part1() {
-	// Initial position of the dial arrow
-	// Range is 0-99
-	dialArrow := 50
-	ZeroCount := 0
-	type Rotation struct {
-		Clicks    uint16
-		Direction rune
-	}
+// Initial position of the dial arrow
+// Range is 0-99
+const dialStart = 50
 
-	// Read session cookie from .env file
-	sessionCookie, err := common.GetSessionCookie()
-	if err != nil {
-		fmt.Printf("failed to get session cookie: %v\n", err)
-		return
-	}
+var sessionCookie string
+
+type Rotation struct {
+	Clicks    int
+	Direction rune
+}
+
+func Resolve(input string, rotate func(Rotation, int) (int, int)) (int, error) {
+	var ans int
+	dial := dialStart
 
 	// Download input
 	client := &http.Client{}
-	req, err := http.NewRequest("GET", "https://adventofcode.com/2025/day/1/input", nil)
+	req, err := http.NewRequest("GET", input, nil)
 	if err != nil {
-		fmt.Printf("failed to create request: %v\n", err)
-		return
+		err = fmt.Errorf("failed to create request: %v", err)
+		return ans, err
 	}
 
 	req.AddCookie(&http.Cookie{Name: "session", Value: sessionCookie})
 	res, err := client.Do(req)
 	if err != nil {
-		fmt.Println(err)
-		return
+		err = fmt.Errorf("failed to execute request: %v", err)
+		return ans, err
 	}
 
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			fmt.Println(err)
-		}
-	}(res.Body)
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(res.Body)
+		return 0, fmt.Errorf("unexpected status %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
+	}
 
 	// Process each rotation instruction
 	reader := bufio.NewReader(res.Body)
@@ -57,41 +56,88 @@ func part1() {
 			break
 		}
 		if err != nil {
-			fmt.Printf("failed to read line: %v\n", err)
-			return
+			err = fmt.Errorf("failed to read line: %v", err)
+			return ans, err
 		}
 
 		var rotation Rotation
 		_, err = fmt.Sscanf(line, "%c%d", &rotation.Direction, &rotation.Clicks)
 		if err != nil {
-			fmt.Printf("failed to parse rotation: %v\n", err)
-			return
+			err = fmt.Errorf("failed to parse line: %v", err)
+			return ans, err
 		}
 
-		fmt.Printf("Rotation: %c %d\n", rotation.Direction, rotation.Clicks)
-		fmt.Println("Arrow before rotation:", dialArrow)
-		if rotation.Direction == 'L' {
-			dialArrow = (dialArrow - int(rotation.Clicks) + 100) % 100
-		} else if rotation.Direction == 'R' {
-			dialArrow = (dialArrow + int(rotation.Clicks)) % 100
-		}
+		acc, d := rotate(rotation, dial)
 
-		// Count how many times the arrow hits zero
-		if dialArrow == 0 {
-			ZeroCount++
-			fmt.Println("Arrow is at zero! Count:", ZeroCount)
-		} else {
-			fmt.Println("Arrow after rotation:", dialArrow)
-		}
+		dial = d
+		ans += acc
 	}
 
-	fmt.Printf("Final position of the dial arrow: %d\n", dialArrow)
+	return ans, nil
+}
 
-	fmt.Printf("\033[34m")
-	fmt.Printf("Number of times arrow hit zero: %d\n", ZeroCount)
-	fmt.Printf("\033[0m")
+func part1(rotation Rotation, dial int) (int, int) {
+	var ans int
+
+	if rotation.Direction == 'L' {
+		dial = (dial - rotation.Clicks + 100) % 100
+	} else if rotation.Direction == 'R' {
+		dial = (dial + rotation.Clicks) % 100
+	}
+
+	// Count how many times the arrow hits zero
+	if dial == 0 {
+		ans++
+	}
+
+	return ans, dial
+}
+
+func part2(rotation Rotation, dial int) (int, int) {
+	var ans int
+
+	// Compute number of times dial equals 0 during the rotation (including at the end)
+	clicks := rotation.Clicks
+
+	if rotation.Direction == 'R' {
+		// We need k in 1..clicks such that (dial + k) % 100 == 0
+		// target = k % 100 == (100 - dial) % 100
+		target := (100 - dial) % 100
+		firstK := target
+		if firstK == 0 {
+			firstK = 100
+		}
+		if clicks >= firstK {
+			ans = 1 + (clicks-firstK)/100
+		}
+		dial = (dial + clicks) % 100
+	} else if rotation.Direction == 'L' {
+		// We need k in 1..clicks such that (dial - k) % 100 == 0
+		// target = k % 100 == dial % 100
+		target := dial % 100
+		firstK := target
+		if firstK == 0 {
+			firstK = 100
+		}
+		if clicks >= firstK {
+			ans = 1 + (clicks-firstK)/100
+		}
+		dial = (dial - (clicks % 100) + 100) % 100
+	}
+
+	return ans, dial
 }
 
 func main() {
-	part1()
+	sessionCookie, _ = common.GetSessionCookie()
+
+	res, err := Resolve("https://adventofcode.com/2025/day/1/input", part2)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("\033[34m")
+	fmt.Printf("Answer: %d\n", res)
+	fmt.Printf("\033[0m\n")
 }
